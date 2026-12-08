@@ -198,6 +198,8 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
           <button type="button" class="bt p s" id="bPasta">Conectar pasta do OneDrive</button>
           <button type="button" class="bt s" id="bAtu" hidden>Atualizar agora</button>
         </div>
+        <div class="bts" style="margin-top:4px"><button type="button" class="bt s" id="bCopia">Salvar cópia do app em outra pasta</button></div>
+        <div id="msgCopia" class="nota"></div>
         <p class="nota">Escolha a pasta <b>Redução de CF</b> sincronizada no seu computador (a que tem o arquivo <b>catalogo.json</b>). Funciona no Edge e no Chrome. O app relê a pasta a cada 30 segundos e grava nela os relatórios em Excel.</p>
       </div>
       <div class="box" id="boxCel">
@@ -223,6 +225,7 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
         <ul><li>Projetos.csv · Resumo por filial.csv · Trocas.csv</li><li>base-celular.json (para o celular)</li></ul></li>
     </ul></li>
 </ul>
+        <p class="nota">Versão do app: <b id="verApp"></b>. Ao conectar a pasta, o app grava nela o <b>Redução de CF.html</b> desta versão.</p>
         <p class="nota">Não edite nem renomeie os arquivos de <b>projetos</b> à mão. Para atualizar preços e itens, troque o <b>catalogo.json</b>.</p>
       </div>
       <div class="box" id="boxExc" hidden>
@@ -312,6 +315,8 @@ const FIM = ["Finalizado","Viável – aguardando implantação","Implantado","R
 const STC = {"Em teste":"c-teste","Viável – aguardando implantação":"c-ok","Implantado":"c-imp","Reprovado":"c-no","Pausado":"c-pau","Finalizado":"c-imp"};
 const DUR = ["horas","dias","turnos","semanas","mil aves abatidas","mil cabeças abatidas","toneladas produzidas","cortes / ciclos"];
 const TEM_PASTA = typeof window.showDirectoryPicker === "function";
+const VERSAO = "2026-12-08T20:50:37Z";   /* preenchida pelo montar.py (UTC) */
+const ARQ_APP = "Redução de CF.html";
 let D = null;                 /* catálogo */
 let P = {};                   /* projetos por id (inclui excluídos) */
 let modo = "nenhum";          /* "pasta" | "local" | "nenhum" */
@@ -459,6 +464,7 @@ async function lerPasta(manual){
     modo = "pasta"; ultLeitura = new Date(); aviso("pasta"); aviso("base");
     if(e.nArq) aviso("entrada", e.nArq+" arquivo(s) do celular juntado(s) à base ("+e.nPj+" projeto(s) novo(s) ou atualizado(s)).", null, null, "ok");
     if(manual || JSON.stringify(P) !== antes){ tudo(); await relatorios(); }
+    atualizaAppNaPasta();
     stLinha(); painelBase();
   }catch(err){
     if(err && err.name === "NotAllowedError"){ pedirPermissao(); }
@@ -475,6 +481,40 @@ function pedirPermissao(){
   aviso("perm", "O navegador pede para liberar de novo o acesso à pasta <b>"+esc(DIR.name)+"</b>.", "Liberar acesso à pasta", async () => {
     try{ if(await DIR.requestPermission({mode:"readwrite"}) === "granted"){ aviso("perm"); await lerPasta(true); } }catch(e){} });
 }
+/* ---------- cópia do próprio app em pastas (sem precisar baixar) ---------- */
+let textoApp = null;
+async function meuHtml(){
+  if(textoApp) return textoApp;
+  if(!/^https?:$/.test(location.protocol)) return null;            /* aberto do arquivo: não consegue se ler */
+  const r = await fetch(location.pathname.replace(/[^/]*$/, "") + "index.html", {cache:"no-cache"});
+  if(!r.ok) return null;
+  const t = await r.text();
+  if(versaoDe(t) !== VERSAO) return null;                           /* resposta não é esta versão */
+  return textoApp = t;
+}
+const versaoDe = t => { const m = String(t||"").match(/const VERSAO = "([^"]+)"/); return m ? m[1] : ""; };
+async function gravaApp(dir, forcar){   /* grava o app na pasta; não troca versão mais nova por mais antiga */
+  const t = await meuHtml(); if(!t) return "sem";
+  const atual = await lerTxt(dir, ARQ_APP);
+  if(atual === t) return "igual";
+  if(!forcar && atual && versaoDe(atual) > VERSAO) return "mais-nova";
+  await gravaTxt(dir, ARQ_APP, t); return "gravado";
+}
+let appConferido = false;
+async function atualizaAppNaPasta(){
+  if(appConferido || modo !== "pasta" || !DIR) return; appConferido = true;
+  try{ if(await gravaApp(DIR) === "gravado") aviso("app", "O arquivo <b>"+esc(ARQ_APP)+"</b> da pasta foi atualizado para a versão de "+esc(fVersao())+".", null, null, "ok"); }catch(e){}
+}
+const fVersao = () => /^\d{4}-/.test(VERSAO) ? new Date(VERSAO).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}) : "desenvolvimento";
+async function salvarCopia(){
+  const m = $("msgCopia"); m.innerHTML = "";
+  if(!(await meuHtml())){ m.innerHTML = '<span class="er-msg">Abra o app pelo link (no Chrome) para salvar uma cópia.</span>'; return; }
+  let d; try{ d = await window.showDirectoryPicker({id:"cfcopia", mode:"readwrite"}); }catch(e){ return; }
+  try{ const r = await gravaApp(d, true);
+    m.innerHTML = '<span class="ok-msg">'+(r === "igual" ? "A pasta "+esc(d.name)+" já tem esta versão." : "Cópia salva em "+esc(d.name)+"\\"+esc(ARQ_APP)+".")+'</span>';
+  }catch(e){ m.innerHTML = '<span class="er-msg">Não consegui gravar nessa pasta ('+esc(e.message || e)+').</span>'; }
+}
+
 async function relatorios(){
   if(modo !== "pasta" || !DIR) return;
   try{ const rd = await DIR.getDirectoryHandle("relatorios", {create:true});
@@ -531,6 +571,7 @@ function painelBase(){
   $("pastaSt").innerHTML = DIR ? (modo === "pasta" ? '<span class="ok-msg">Conectada:</span> '+esc(DIR.name)+" · "+ativos().length+" projeto(s)" : "Pasta lembrada: "+esc(DIR.name)+" (falta liberar o acesso)") : "Nenhuma pasta conectada.";
   $("bPasta").textContent = DIR ? "Trocar de pasta" : "Conectar pasta do OneDrive";
   $("bAtu").hidden = modo !== "pasta";
+  $("verApp").textContent = fVersao();
   $("boxCel").hidden = modo === "pasta";
   idb.get("baseEm").then(b => { $("celSt").innerHTML = modo === "local" && b ? "Base carregada em "+esc(fDH(b))+" · "+ativos().length+" projeto(s)" + (PEND.size ? " · <b>"+PEND.size+" a enviar</b>" : " · nada a enviar") : "Nenhuma base carregada neste aparelho."; });
   $("bEnv").disabled = !PEND.size; $("bEnv").textContent = PEND.size ? "Enviar alterações ("+PEND.size+")" : "Enviar alterações";
@@ -864,6 +905,7 @@ $("bNome").addEventListener("click", async () => { NOME = $("cNome").value.trim(
   $("msgNome").innerHTML = NOME ? '<span class="ok-msg">Salvo.</span>' : ""; });
 $("bPasta").addEventListener("click", conectar);
 $("bAtu").addEventListener("click", () => lerPasta(true));
+$("bCopia").addEventListener("click", salvarCopia);
 $("inBase").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if(f) carregarBase(f); });
 $("bEnv").addEventListener("click", enviar);
 $("bCsvP").addEventListener("click", () => baixa("Projetos.csv", csvProjetos(), "text/csv"));
