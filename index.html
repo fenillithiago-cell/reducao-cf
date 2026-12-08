@@ -203,11 +203,11 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
         <h4>Sem a pasta (celular)</h4>
         <p id="celSt">Nenhuma base carregada neste aparelho.</p>
         <div class="bts" style="margin-top:4px">
-          <label class="bt p s" style="flex-direction:row;align-items:center">Carregar base<input type="file" id="inBase" accept=".json,application/json" hidden></label>
+          <label class="bt p s" style="flex-direction:row;align-items:center">Carregar base<input type="file" id="inBase" hidden></label>
           <button type="button" class="bt s" id="bEnv" disabled>Enviar alterações</button>
         </div>
         <div id="msgCel"></div>
-        <p class="nota"><b>Carregar base:</b> abra o arquivo <b>relatorios/base-celular.json</b> da pasta do OneDrive (pelo app do OneDrive ou pelo seletor de arquivos). <b>Enviar alterações:</b> gera um arquivo com o que você lançou; salve-o na pasta <b>entrada</b> do OneDrive. O computador junta sozinho na próxima leitura.</p>
+        <p class="nota"><b>Carregar base:</b> escolha o arquivo <b>relatorios/base-celular.json</b> da pasta do OneDrive. Se ele ainda não existir (ninguém conectou a pasta no computador), escolha o <b>catalogo.json</b>: dá para lançar projetos, mas sem ver os dos outros. <b>Enviar alterações:</b> gera um arquivo com o que você lançou; salve-o na pasta <b>entrada</b> do OneDrive. O computador junta sozinho na próxima leitura.</p>
       </div>
       <div class="box">
         <h4>Como a pasta fica organizada</h4>
@@ -523,11 +523,11 @@ function auditoria(){
 /* ---------- modo celular: carregar base / enviar alterações ---------- */
 async function carregarBase(file){
   const m = $("msgCel"); m.innerHTML = "";
-  let b; try{ b = JSON.parse(await file.text()); }catch(e){ m.innerHTML = '<p class="er-msg">Esse arquivo não é a base (abra relatorios/base-celular.json).</p>'; return; }
+  let b; try{ b = JSON.parse(await file.text()); }catch(e){ m.innerHTML = '<p class="er-msg">Esse arquivo não é a base. Escolha relatorios/base-celular.json ou catalogo.json da pasta do OneDrive.</p>'; return; }
   let cat = null, lista = [];
   if(b && b.tipo === "CFCorte-base"){ cat = b.catalogo; lista = b.projetos || []; }
   else if(b && b.tipo === "CFCorte-catalogo"){ cat = b; }
-  else { m.innerHTML = '<p class="er-msg">Esse arquivo não é a base (abra relatorios/base-celular.json).</p>'; return; }
+  else { m.innerHTML = '<p class="er-msg">Esse arquivo não é a base. Escolha relatorios/base-celular.json ou catalogo.json da pasta do OneDrive.</p>'; return; }
   if(!usaCatalogo(cat)){ m.innerHTML = '<p class="er-msg">A base veio sem o catálogo de itens.</p>'; return; }
   let mantidos = 0;
   lista.forEach(p => { if(!p || !p.id) return; if(PEND.has(p.id) && P[p.id] && !novo(p, P[p.id])){ mantidos++; return; } P[p.id] = p; PEND.delete(p.id); });
