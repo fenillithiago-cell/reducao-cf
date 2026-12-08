@@ -78,6 +78,7 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
 .pj .nm{font-weight:700;color:var(--navy);font-size:15px}
 .pj .fl{font-size:12px;color:var(--ink-3)}
 .pj .it{font-size:12.5px;color:var(--ink-2)}
+.pj .relo{font-size:12.5px;font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums}
 .pj .nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:4px}
 .pj .nums div{background:var(--surface-2);border-radius:8px;padding:5px 7px}
 .pj .nums span{display:block;font-size:11px;color:var(--ink-3)}
@@ -242,7 +243,8 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
             <label class="full">Nome do projeto <input id="eNome" placeholder="ex.: Navalha nacional na depenadeira"></label>
             <label>Filial <select id="eFil"></select></label>
             <label>Status <select id="eSta"></select></label>
-            <label>Início dos testes <input type="date" id="eIni"></label>
+            <label>Início do teste <small>data e hora</small><input type="datetime-local" id="eIni"></label>
+            <label id="lFim" hidden>Fim do teste <small>gravado ao encerrar, editável</small><input type="datetime-local" id="eFim"></label>
             <div><label>Dono do projeto <input type="search" id="eResp" autocomplete="off" placeholder="digite o nome do funcionário"></label><div class="sug" id="rSug" hidden></div></div>
             <label>Duração medida em <select id="eDu"></select></label>
             <label>Consumo anual do original <small id="eConsU">peças por ano</small><input type="number" id="eCons" min="0" step="any" inputmode="decimal"></label>
@@ -305,8 +307,9 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surface-2)}
    Base compartilhada = pasta sincronizada do OneDrive (File System Access API, Edge/Chrome no computador).
    Sem a pasta (celular, outros navegadores): base carregada de arquivo + envio das alterações por arquivo. */
 const $ = id => document.getElementById(id);
-const STA = ["Em teste","Viável – aguardando implantação","Implantado","Reprovado","Pausado"];
-const STC = {"Em teste":"c-teste","Viável – aguardando implantação":"c-ok","Implantado":"c-imp","Reprovado":"c-no","Pausado":"c-pau"};
+const STA = ["Em teste","Pausado","Viável – aguardando implantação","Implantado","Reprovado","Finalizado"];
+const FIM = ["Finalizado","Viável – aguardando implantação","Implantado","Reprovado"];   /* status que encerram o relógio do teste */
+const STC = {"Em teste":"c-teste","Viável – aguardando implantação":"c-ok","Implantado":"c-imp","Reprovado":"c-no","Pausado":"c-pau","Finalizado":"c-imp"};
 const DUR = ["horas","dias","turnos","semanas","mil aves abatidas","mil cabeças abatidas","toneladas produzidas","cortes / ciclos"];
 const TEM_PASTA = typeof window.showDirectoryPicker === "function";
 let D = null;                 /* catálogo */
@@ -328,7 +331,31 @@ const fN = (v, d=2) => v == null || !isFinite(v) ? "—" : v.toLocaleString("pt-
 const fP = v => v == null || !isFinite(v) ? "—" : (v*100).toLocaleString("pt-BR",{maximumFractionDigits:1}) + "%";
 const fDH = s => s ? new Date(s).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}) : "";
 function hoje(){ const d = new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
-function diasDesde(iso){ if(!iso) return null; const [a,m,d] = iso.split("-").map(Number); const t = new Date(a, m-1, d), h = new Date(); h.setHours(0,0,0,0); return Math.round((h - t)/864e5); }
+function parseLocal(s){ const m = String(s||"").match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); return m ? new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0)) : null; }
+function localStr(d){ const z = n => String(n).padStart(2,"0"); return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())+"T"+z(d.getHours())+":"+z(d.getMinutes()); }
+const fLocal = s => { const d = parseLocal(s); return d ? d.toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}) : ""; };
+/* relógio do teste: corre do início até um status de FIM; não conta o tempo em "Pausado" */
+function relogio(p, agora){
+  agora = agora || new Date();
+  const ini = parseLocal(p.inicio); if(!ini) return null;
+  const enc = FIM.includes(p.status), fim = enc ? (parseLocal(p.fimTeste) || agora) : agora;
+  let pausa = 0;
+  (p.pausas || []).forEach(x => { const a = Math.max(+new Date(x.ini), +ini), b = Math.min(x.fim ? +new Date(x.fim) : +agora, +fim); if(b > a) pausa += b - a; });
+  const ms = Math.max(0, fim - ini - pausa);
+  const estado = enc ? "encerrado" : p.status === "Pausado" ? "pausado" : ini > agora ? "agendado" : "correndo";
+  return {ms, pausa, estado, ini, fim: enc ? fim : null};
+}
+function fT(ms){ const t = Math.floor(ms/1000), d = Math.floor(t/86400), z = n => String(n).padStart(2,"0");
+  return (d ? d + (d === 1 ? " dia " : " dias ") : "") + z(Math.floor(t%86400/3600)) + ":" + z(Math.floor(t%3600/60)) + ":" + z(t%60); }
+const REL_TX = {correndo:"correndo", pausado:"pausado", encerrado:"encerrado", agendado:"ainda não começou"};
+function fRel(p){ const r = relogio(p); return r ? fT(r.ms) + " (" + REL_TX[r.estado] + ")" : "—"; }
+function transicao(p, ant, agora){   /* registra pausas e fim ao mudar de status */
+  const iso = agora.toISOString(); p.pausas = p.pausas || [];
+  const aberta = p.pausas.find(x => !x.fim);
+  if(p.status !== "Pausado" && aberta) aberta.fim = iso;
+  if(p.status === "Pausado" && !aberta) p.pausas.push({ini: iso});
+  if(FIM.includes(p.status)){ if(!p.fimTeste) p.fimTeste = localStr(agora); } else p.fimTeste = "";
+}
 function opts(sel, arr, todos){ const v = sel.value; sel.innerHTML = (todos ? '<option value="">'+todos+'</option>' : "") + arr.map(a => '<option value="'+esc(a)+'">'+esc(a)+'</option>').join(""); sel.value = v; }
 const perDias = () => D ? (dt(D.per[1]) - dt(D.per[0])) / 864e5 + 1 : 365;
 const ativos = () => Object.values(P).filter(p => !p.excluido);
@@ -567,13 +594,14 @@ const csv = linhas => "﻿" + linhas.map(l => l.map(cel).join(";")).join("\r\n")
 const isoBR = s => s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0,10).split("-").reverse().join("/") : (s || "");
 const ordem = () => ativos().sort((a,b) => String(a.filial||"").localeCompare(String(b.filial||"")) || String(a.nome||"").localeCompare(String(b.nome||"")));
 function csvProjetos(){
-  const L = [["Projeto","Filial","Status","Situação do cálculo","Início dos testes","Dias em teste","Dono do projeto","Unidade de duração","Consumo anual do original",
+  const L = [["Projeto","Filial","Status","Situação do cálculo","Início do teste (data e hora)","Fim do teste (data e hora)","Relógio do teste","Tempo de teste","Tempo de teste (dias)","Tempo pausado (dias)","Dono do projeto","Unidade de duração","Consumo anual do original",
     "Original: código","Original: descrição","Original: fornecedor","Original: unidade","Original: preço (R$)","Original: duração",
     "Nacional: código","Nacional: descrição","Nacional: fornecedor","Nacional: unidade","Nacional: preço (R$)","Nacional: duração usada","Nacional: nº de trocas",
     "Custo por unid. de duração: original (R$)","Custo por unid. de duração: nacional (R$)","Economia por unid. de duração","Duração mínima p/ empatar",
     "Gasto anual com o original (R$)","Ganho anual projetado (R$)","Ganho se durar igual ao original (R$)","Origem do preço original","Criado por","Criado em","Alterado por","Alterado em","Observações","ID"]];
   ordem().forEach(p => { const r = calc(p), o = p.orig || {}, n = p.nac || {};
-    L.push([p.nome, p.filial, p.status, EST[r.estado], isoBR(p.inicio), diasDesde(p.inicio), p.resp, p.durUn, num(p.consumo),
+    const rl = relogio(p);
+    L.push([p.nome, p.filial, p.status, EST[r.estado], fLocal(p.inicio), FIM.includes(p.status) ? fLocal(p.fimTeste) : "", rl ? REL_TX[rl.estado] : "", rl ? fT(rl.ms) : "", rl ? rl.ms/864e5 : null, rl ? rl.pausa/864e5 : null, p.resp, p.durUn, num(p.consumo),
       o.cod, o.desc, o.forn, o.un, r.Po, r.Do, n.cod, n.desc, n.forn, n.un, r.Pn, r.Dn, r.nTn,
       r.Co, r.Cn, r.eco, r.be, r.gasto, r.cap, r.capPreco, o.precoFonte, p.criadoPor, fDH(p.criado), p.alteradoPor, fDH(p.atualizado), p.obs, p.id]); });
   return csv(L);
@@ -638,9 +666,10 @@ function lista(){
     .sort((a,b) => String(b.atualizado||"").localeCompare(String(a.atualizado||"")));
   const el = $("lista");
   if(!ls.length){ el.innerHTML = '<div class="vazio">'+(ativos().length ? "Nenhum projeto neste filtro." : "Nenhum projeto ainda. Toque em <b>+ Novo projeto</b> para cadastrar o primeiro teste.")+'</div>'; return; }
-  el.innerHTML = ls.map(p => { const r = calc(p), d = diasDesde(p.inicio), u = p.durUn || "horas";
+  el.innerHTML = ls.map(p => { const r = calc(p), u = p.durUn || "horas";
     return '<button type="button" class="pj" data-id="'+esc(p.id)+'"><div class="a"><span class="nm">'+esc(p.nome||"(sem nome)")+(PEND.has(p.id) ? ' <small style="color:var(--warn)">· a enviar</small>' : '')+'</span><span class="chip '+(STC[p.status]||"")+'">'+esc(p.status)+'</span></div>' +
-      '<div class="fl">'+esc(p.filial||"sem filial")+(d != null ? " · início "+esc(p.inicio.split("-").reverse().join("/"))+" ("+d+" dias)" : "")+(p.alteradoPor ? " · "+esc(p.alteradoPor) : "")+'</div>' +
+      '<div class="fl">'+esc(p.filial||"sem filial")+(p.inicio ? " · início "+esc(fLocal(p.inicio)) : "")+(p.alteradoPor ? " · "+esc(p.alteradoPor) : "")+'</div>' +
+      '<div class="relo" data-rel="'+esc(p.id)+'">⏱ '+esc(fRel(p))+'</div>' +
       '<div class="it">'+esc((p.orig&&p.orig.desc)||"original —")+' → '+esc((p.nac&&p.nac.desc)||"nacional —")+(p.nac&&p.nac.forn ? " ("+esc(p.nac.forn)+")" : "")+'</div>' +
       '<div class="nums"><div><span>Original / '+esc(u.replace(/s$/,""))+'</span><b>'+fR(r.Co,3)+'</b></div><div><span>Nacional / '+esc(u.replace(/s$/,""))+'</span><b>'+fR(r.Cn,3)+'</b></div><div><span>Ganho anual</span><b class="'+(r.cap>0?"pos":r.cap<0?"neg":"")+'">'+(r.cap != null ? fK(r.cap) : r.be != null ? "empate "+fN(r.be,1)+" "+esc(u) : "—")+'</b></div></div></button>'; }).join("");
 }
@@ -724,14 +753,14 @@ function trocas(){
     : '<tr><td class="e" colspan="5" style="color:var(--ink-3)">Nenhuma troca registrada.</td></tr>') + '</tbody>';
 }
 function lerForm(){
-  Object.assign(ED, {nome:$("eNome").value.trim(), filial:$("eFil").value, status:$("eSta").value, inicio:$("eIni").value, resp:$("eResp").value.trim(),
+  Object.assign(ED, {nome:$("eNome").value.trim(), filial:$("eFil").value, status:$("eSta").value, inicio:$("eIni").value, fimTeste:$("eFim").value, resp:$("eResp").value.trim(),
     durUn:$("eDu").value, consumo:$("eCons").value, obs:$("eObs").value});
   Object.assign(ED.orig, {cod:$("oCod").value.trim(), desc:$("oDesc").value.trim(), un:$("oUn").value.trim(), forn:$("oForn").value.trim(), preco:$("oPre").value, dur:$("oDur").value});
   Object.assign(ED.nac, {cod:$("nCod").value.trim(), desc:$("nDesc").value.trim(), un:$("nUn").value.trim(), forn:$("nForn").value.trim(), preco:$("nPre").value, dur:$("nDur").value});
 }
 function vivo(){
   lerForm();
-  const r = calc(ED), u = ED.durUn, u1 = u.replace(/s$/,""), v = veredito(ED, r), d = diasDesde(ED.inicio);
+  const r = calc(ED), u = ED.durUn, u1 = u.replace(/s$/,""), v = veredito(ED, r);
   ["oDuU","nDuU"].forEach(id => $(id).textContent = u); $("eConsU").textContent = (ED.orig.un || "peças") + " por ano";
   $("nRef").hidden = !(r.nTn); $("nRef").textContent = r.nTn ? "Média de "+r.nTn+" troca(s) registrada(s): "+fN(r.Dn)+" "+u+" (usada no cálculo)." : "";
   const mx = Math.max(r.Co || 0, r.Cn || 0) || 1;
@@ -747,25 +776,31 @@ function vivo(){
      ["Duração mínima p/ empatar", r.be != null ? fN(r.be)+" "+u+" ("+fP(r.be/r.Do)+" do original)" : "—"],
      ["Demanda anual", r.U != null ? fN(r.U,0)+" "+u : "—"],
      ["Peças/ano no nacional", r.pecasN != null ? fN(r.pecasN,0)+" vs "+fN(r.C,0)+" hoje" : "—"],
-     ["Dias em teste", d != null ? String(d) : "—"],
+     ["Tempo de teste", fRel(prevRel())],
      ["Origem do preço original", ED.orig.precoFonte || "manual"]
-    ].map(x => '<div class="linha"><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>').join("");
+    ].map(x => '<div class="linha"><span>'+x[0]+'</span><b'+(x[0] === "Tempo de teste" ? ' id="eRel"' : '')+'>'+esc(x[1])+'</b></div>').join("");
+}
+function prevRel(){ const c = JSON.parse(JSON.stringify(ED)); transicao(c, edBase ? edBase.status : "Em teste", new Date()); return c; }
+function campoFim(){   /* mostra "Fim do teste" só quando o status encerra o relógio; preenche com agora */
+  const enc = FIM.includes($("eSta").value); $("lFim").hidden = !enc;
+  if(enc && !$("eFim").value) $("eFim").value = localStr(new Date());
+  if(!enc) $("eFim").value = "";
 }
 function abre(id){
   if(!D){ mostra("base"); return; }
   edId = id || null;
-  const base = {id:"p"+Date.now().toString(36)+Math.random().toString(36).slice(2,6), nome:"", filial:"", status:"Em teste", inicio:hoje(), resp:"", durUn:"horas", consumo:"", obs:"",
+  const base = {id:"p"+Date.now().toString(36)+Math.random().toString(36).slice(2,6), nome:"", filial:"", status:"Em teste", inicio:localStr(new Date()), fimTeste:"", pausas:[], resp:"", durUn:"horas", consumo:"", obs:"",
     orig:{cod:"",desc:"",un:"",forn:"",preco:"",dur:"",precoFonte:""}, nac:{cod:"",desc:"",un:"",forn:"",preco:"",dur:""}, trocas:[], criado:new Date().toISOString()};
   ED = id && P[id] ? JSON.parse(JSON.stringify(P[id])) : base;
   edBase = id && P[id] ? JSON.parse(JSON.stringify(P[id])) : null;
   ED.orig = Object.assign({}, base.orig, ED.orig); ED.nac = Object.assign({}, base.nac, ED.nac); ED.trocas = ED.trocas || [];
   $("eTit").textContent = id ? "Editar projeto" : "Novo projeto";
-  $("eNome").value = ED.nome; $("eFil").value = ED.filial; $("eSta").value = ED.status; $("eIni").value = ED.inicio; $("eResp").value = ED.resp;
+  $("eNome").value = ED.nome; $("eFil").value = ED.filial; $("eSta").value = ED.status; $("eIni").value = /^\d{4}-\d{2}-\d{2}$/.test(ED.inicio || "") ? ED.inicio + "T00:00" : (ED.inicio || ""); $("eFim").value = ED.fimTeste || ""; $("eResp").value = ED.resp;
   $("eDu").value = ED.durUn; $("eCons").value = ED.consumo; $("eObs").value = ED.obs;
   [["cod","Cod"],["desc","Desc"],["un","Un"],["forn","Forn"],["preco","Pre"],["dur","Dur"]].forEach(([k,s]) => { $("o"+s).value = ED.orig[k] || ""; $("n"+s).value = ED.nac[k] || ""; });
   $("bExc").hidden = !id; $("conf").hidden = true; $("oSug").hidden = true; $("oBus").value = ""; $("nSug").hidden = true; $("nBus").value = ""; $("rSug").hidden = true; $("oFSug").hidden = true; $("nFSug").hidden = true;
   aviso("conflito");
-  trocas(); refOrig(); refNac(); vivo(); auditoria(); mostra("ed"); window.scrollTo(0,0);
+  campoFim(); trocas(); refOrig(); refNac(); vivo(); auditoria(); mostra("ed"); window.scrollTo(0,0);
 }
 function mostra(v){
   [["res","vRes"],["pjs","vPjs"],["ed","vEd"],["base","vBase"]].forEach(x => $(x[1]).hidden = x[0] !== v);
@@ -792,6 +827,7 @@ $("vEd").addEventListener("input", e => { if(e.target.id === "oBus"){ sugere("o"
   if(e.target.id === "nCod") refNac();
   vivo(); });
 $("vEd").addEventListener("change", e => { if(e.target.id === "eFil"){ refOrig(); refNac(); }
+  if(e.target.id === "eSta") campoFim();
   if(e.target.id === "eDu") trocas();
   const tr = e.target.closest("#tTro tr[data-i]"); if(tr){ ED.trocas[+tr.dataset.i][e.target.dataset.k] = e.target.value; }
   vivo(); });
@@ -813,6 +849,8 @@ async function salvar(forcar){
     if(c){ aviso("conflito", "<b>"+esc(c.alteradoPor || "Outra pessoa")+"</b> salvou este projeto em "+esc(fDH(c.atualizado))+", depois que você abriu. Salvar agora substitui o que foi salvo por essa pessoa.", "Salvar mesmo assim", () => { aviso("conflito"); salvar(true); }); window.scrollTo(0,0); return; } }
   aviso("conflito");
   ED.trocas = ED.trocas.filter(t => t.d || t.dur || t.obs);
+  if(!parseLocal(ED.inicio)){ $("eIni").focus(); return; }
+  transicao(ED, edBase ? edBase.status : "Em teste", new Date());
   try{ await grava(JSON.parse(JSON.stringify(ED))); mostra("pjs"); }
   catch(e){ aviso("gravar", "Não consegui salvar ("+esc(e && e.message || e)+"). Se for a pasta, libere o acesso e tente de novo.", null, null); if(e && e.name === "NotAllowedError") pedirPermissao(); }
 }
@@ -832,6 +870,10 @@ $("bCsvP").addEventListener("click", () => baixa("Projetos.csv", csvProjetos(), 
 $("bCsvF").addEventListener("click", () => baixa("Resumo por filial.csv", csvFiliais(), "text/csv"));
 $("bCsvT").addEventListener("click", () => baixa("Trocas.csv", csvTrocas(), "text/csv"));
 $("bPrint").addEventListener("click", () => { mostra("res"); setTimeout(() => window.print(), 50); });
+setInterval(() => {   /* relógio do teste correndo na tela */
+  document.querySelectorAll("[data-rel]").forEach(el => { const p = P[el.dataset.rel]; if(p) el.textContent = "⏱ " + fRel(p); });
+  const e = $("eRel"); if(e && !$("vEd").hidden && ED) { lerForm(); e.textContent = fRel(prevRel()); }
+}, 1000);
 setInterval(() => { if(modo === "pasta" && document.visibilityState === "visible" && $("vEd").hidden) lerPasta(false); }, 30000);
 document.addEventListener("visibilitychange", () => { if(modo === "pasta" && document.visibilityState === "visible") lerPasta(false); });
 
